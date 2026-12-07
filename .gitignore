@@ -1,0 +1,23 @@
+# В рабочем каталоге несколько проектов; в server-config включаем только эти два.
+/*
+!/.gitignore
+!/README.md
+!/game/
+!/proxy/
+
+# Laravel source is tracked in its own repository.
+/game/site/
+
+# Runtime data, logs, documents, and environment secrets.
+/game/data/
+/game/docs/
+/game/logs/
+/game/.env
+/game/.env.*
+!/game/.env.example
+
+# Nginx Proxy Manager state and TLS private keys.
+/proxy/data/
+/proxy/letsencrypt/
+/proxy/.env
+/proxy/.env.*

@@ -1,0 +1,257 @@
+name: promogame
+
+# Окружение спецпроекта (промо-сайт игры).
+# Веб-сервер отдаётся наружу через общий proxy-network (nginx-proxy-manager из ../proxy).
+#
+# Сервисы:
+#   web        - nginx: статика + fastcgi в php
+#   php        - Laravel (php-fpm)
+#   queue      - воркер очередей (письма/напоминания через RabbitMQ)
+#   scheduler  - аналог cron: `php artisan schedule:work`
+#   mysql      - основная БД
+#   redis      - OTP / кэш / счётчики
+#   rabbitmq   - брокер очередей
+#
+# Почта: внешний сервис (Mailtrap для dev / Postmark и т.п. для prod) — задаётся в site/.env,
+# отдельного контейнера-перехватчика нет.
+#
+# Все значимые данные примонтированы к хосту:
+#   ./site        -> /var/www/html   (код Laravel)
+#   ./data/mysql  -> /var/lib/mysql  (БД)
+#   ./data/redis  -> /data           (данные Redis)
+#   ./data/rabbitmq -> /var/lib/rabbitmq (данные RabbitMQ)
+#
+# Профиль tools (pma, redisinsight) по умолчанию выключен:
+#   docker compose --profile tools up -d pma redisinsight
+
+x-php-build: &php-build
+  context: .
+  dockerfile: php.Dockerfile
+  args:
+    USER_ID: ${USER_ID:-1000}
+    GROUP_ID: ${GROUP_ID:-1000}
+    USERNAME: ${USERNAME:-promogame}
+
+# Логи по умолчанию (низконагруженные: php, queue, scheduler, mysql, redis, rabbitmq).
+# Тут только ошибки/предупреждения — объём маленький.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILE:-3}"
+
+# Логи web: основной объём — access-логи nginx, им даём больше места
+x-web-logging: &web-logging
+  driver: json-file
+  options:
+    max-size: "${WEB_LOG_MAX_SIZE:-50m}"
+    max-file: "${WEB_LOG_MAX_FILE:-5}"
+
+services:
+  php:
+    build: *php-build
+    image: promogame-php
+    pull_policy: build
+    container_name: promogame_php
+    restart: unless-stopped
+    logging: *default-logging
+    working_dir: /var/www/html
+    volumes:
+      - ./site:/var/www/html
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - promogame-internal
+    healthcheck:
+      # fpm отвечает "pong" на ping-эндпоинт (настроен в php.Dockerfile)
+      test: ["CMD-SHELL", "SCRIPT_NAME=/ping SCRIPT_FILENAME=/ping REQUEST_METHOD=GET cgi-fcgi -bind -connect 127.0.0.1:9000 | grep -q pong"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: nginx.Dockerfile
+    image: promogame-web
+    pull_policy: build
+    container_name: promogame_web
+    restart: unless-stopped
+    logging: *web-logging
+    environment:
+      # Домен и HTTP-авторизация читаются из .env (см. game/.env).
+      DOMAIN: ${DOMAIN:-localhost}
+      HTTP_AUTH_ENABLED: ${HTTP_AUTH_ENABLED:-false}
+      HTTP_AUTH_USER: ${HTTP_AUTH_USER:-admin}
+      HTTP_AUTH_PASSWORD: ${HTTP_AUTH_PASSWORD:-admin}
+    volumes:
+      - ./site:/var/www/html:ro
+    ports:
+      # Прямой доступ в обход прокси (удобно для локальной отладки).
+      # Публичный доступ — через nginx-proxy-manager в proxy-network.
+      - "127.0.0.1:${APP_PORT:-8080}:80"
+    depends_on:
+      php:
+        condition: service_healthy
+    networks:
+      promogame-internal: {}
+      proxy-network:
+        aliases:
+          - promogame-web
+
+  queue:
+    build: *php-build
+    image: promogame-php
+    pull_policy: build
+    container_name: promogame_queue
+    restart: unless-stopped
+    logging: *default-logging
+    working_dir: /var/www/html
+    command: >
+      sh -c "until [ -f artisan ]; do echo 'waiting for Laravel app in /var/www/html...'; sleep 3; done;
+             php artisan queue:work --sleep=3 --tries=3 --max-time=3600"
+    volumes:
+      - ./site:/var/www/html
+    depends_on:
+      php:
+        condition: service_healthy
+    networks:
+      - promogame-internal
+
+  scheduler:
+    build: *php-build
+    image: promogame-php
+    pull_policy: build
+    container_name: promogame_scheduler
+    restart: unless-stopped
+    logging: *default-logging
+    working_dir: /var/www/html
+    command: >
+      sh -c "until [ -f artisan ]; do echo 'waiting for Laravel app in /var/www/html...'; sleep 3; done;
+             php artisan schedule:work"
+    volumes:
+      - ./site:/var/www/html
+    depends_on:
+      php:
+        condition: service_healthy
+    networks:
+      - promogame-internal
+
+  mysql:
+    image: mysql:8.4
+    container_name: promogame_mysql
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-promogame}
+      MYSQL_USER: ${DB_USERNAME:-promogame}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-promogame}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root}
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-3316}:3306"
+    networks:
+      - promogame-internal
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    container_name: promogame_redis
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-redis}"]
+    volumes:
+      - ./data/redis:/data
+    networks:
+      - promogame-internal
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis}
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: promogame_rabbitmq
+    restart: unless-stopped
+    logging: *default-logging
+    hostname: promogame-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-promogame}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbit}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
+    volumes:
+      - ./data/rabbitmq:/var/lib/rabbitmq
+    ports:
+      # Только management-UI, локально. AMQP (5672) наружу не выставляем.
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15673}:15672"
+    networks:
+      - promogame-internal
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 30s
+      retries: 12
+      # При первом старте RabbitMQ 4.x инициализация метаданных может занимать больше минуты.
+      start_period: 120s
+
+  # --- Сервисы для отладки/мониторинга. Профиль tools: по умолчанию НЕ поднимаются. ---
+  # Запуск на время отладки:  docker compose --profile tools up -d pma redisinsight
+  # Остановка:                docker compose rm -sf pma redisinsight
+  # Доступ наружу — только через nginx-proxy-manager (Proxy Host + Access List = basic auth),
+  # либо локально через SSH-туннель на 127.0.0.1-порт.
+
+  pma:
+    image: phpmyadmin:latest
+    container_name: promogame_pma
+    restart: unless-stopped
+    logging: *default-logging
+    profiles: ["tools"]
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      UPLOAD_LIMIT: 64M
+    ports:
+      # 127.0.0.1: плагин SSH-туннеля; через NPM проксируется по имени контейнера.
+      - "127.0.0.1:${PMA_PORT:-8181}:80"
+    depends_on:
+      - mysql
+    networks:
+      - promogame-internal
+      - proxy-network
+
+  redisinsight:
+    image: redis/redisinsight:latest
+    container_name: promogame_redisinsight
+    restart: unless-stopped
+    logging: *default-logging
+    profiles: ["tools"]
+    environment:
+      RI_ENCRYPTION_KEY: ${REDISINSIGHT_ENCRYPTION_KEY:-change-me-ri}
+    volumes:
+      - ./data/redisinsight:/data
+    ports:
+      - "127.0.0.1:${REDISINSIGHT_PORT:-5540}:5540"
+    networks:
+      - promogame-internal
+      - proxy-network
+
+networks:
+  promogame-internal:
+    driver: bridge
+  proxy-network:
+    external: true
+    name: proxy-network
