@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         librabbitmq-dev \
         libfcgi-bin \
         $PHPIZE_DEPS \
-    && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring exif pcntl bcmath xml zip \
+    && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring exif pcntl bcmath xml zip sockets \
     && pecl install redis amqp \
     && docker-php-ext-enable redis amqp \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
