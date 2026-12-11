@@ -11,11 +11,11 @@ ARG USERNAME=promogame
 # Системные пакеты + инструменты сборки расширений
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git curl zip unzip \
-        libonig-dev libxml2-dev libzip-dev \
+        libonig-dev libxml2-dev libzip-dev libicu-dev \
         librabbitmq-dev \
         libfcgi-bin \
         $PHPIZE_DEPS \
-    && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring exif pcntl bcmath xml zip sockets \
+    && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring exif pcntl bcmath xml zip sockets intl \
     && pecl install redis amqp \
     && docker-php-ext-enable redis amqp \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
