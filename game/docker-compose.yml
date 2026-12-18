@@ -212,7 +212,10 @@ services:
   # Запуск на время отладки:  docker compose --profile tools up -d pma redisinsight
   # Остановка:                docker compose rm -sf pma redisinsight
   # Доступ наружу — только через nginx-proxy-manager (Proxy Host + Access List = basic auth),
-  # либо локально через SSH-туннель на 127.0.0.1-порт.
+  # либо локально через:
+  # PMA - ssh -L 8181:127.0.0.1:8181 user@server
+  # REDISINSIGHT - ssh -L 5540:127.0.0.1:5540 user@server
+  # RabbitMQ - ssh -N -L 15673:127.0.0.1:15673 user@server
 
   pma:
     image: phpmyadmin:latest
