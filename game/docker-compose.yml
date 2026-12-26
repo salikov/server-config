@@ -24,6 +24,51 @@ name: promogame
 # Профиль tools (pma, redisinsight) по умолчанию выключен:
 #   docker compose --profile tools up -d pma redisinsight
 
+# Операционные команды production (выполнять на сервере из каталога game):
+#
+# Состояние сервисов и последние ошибки:
+#   docker compose ps
+#   docker compose logs --tail=100 php scheduler mysql redis rabbitmq
+#
+# Scheduler: запуск, расписание и логи:
+#   docker compose up -d scheduler
+#   docker compose exec -T php php artisan schedule:list
+#   docker compose logs --tail=100 scheduler
+#
+# Health-check с сервера; ожидается HTTP 200 и status=ok:
+#   curl -sS -i https://<production-domain>/healthz
+#
+# Временно закрыть публичный сайт (данные не удаляются):
+#   docker compose exec -T php php artisan down --render="errors::503"
+# Открыть сайт после устранения причины:
+#   docker compose exec -T php php artisan up
+#
+# Безопасно проверить ошибку healthz: включить maintenance mode и запросить endpoint.
+# Ожидается HTTP 503 со status=maintenance; затем обязательно выполнить artisan up.
+# Не останавливайте MySQL/Redis на production только ради проверки healthz.
+#   docker compose exec -T php php artisan down --render="errors::503"
+#   curl -sS -i https://<production-domain>/healthz
+#   docker compose exec -T php php artisan up
+#
+# Создать backup вручную и посмотреть зарегистрированные копии:
+#   docker compose exec -T php php artisan backup:run
+#     
+# Диски и cutoff задаются в site/.env: BACKUP_DISKS, BACKUP_ENDS_AT.
+# После изменения Laravel .env обновить config cache и перезапустить scheduler:
+#   docker compose exec -T php php artisan config:clear
+#   docker compose exec -T php php artisan config:cache
+#   docker compose restart scheduler
+# backup:clean автоматически не запускается и удаляет архивы при ручном вызове.
+# R2-копии удалять вручную в Cloudflare после выбора нужных объектов.
+#
+# Restore: сначала найти backup через backup:list и зафиксировать нужный релиз/commit,
+# соответствующий моменту создания копии. В архиве есть файлы приложения и SQL,
+# но нет vendor. Восстановление проверять только в отдельном Compose-окружении
+# с отдельной БД и volumes: извлечь архив с BACKUP_ARCHIVE_PASSWORD, установить
+# зависимости по composer.lock и импортировать SQL только в тестовую БД.
+# Не распаковывать архив поверх site и не импортировать SQL в production MySQL.
+# У Spatie нет безопасной универсальной команды backup:restore.
+
 x-php-build: &php-build
   context: .
   dockerfile: php.Dockerfile
