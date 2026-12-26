@@ -88,8 +88,8 @@ services:
       # Домен и HTTP-авторизация читаются из .env (см. game/.env).
       DOMAIN: ${DOMAIN:-localhost}
       HTTP_AUTH_ENABLED: ${HTTP_AUTH_ENABLED:-false}
-      HTTP_AUTH_USER: ${HTTP_AUTH_USER:-admin}
-      HTTP_AUTH_PASSWORD: ${HTTP_AUTH_PASSWORD:-admin}
+      HTTP_AUTH_USER: ${HTTP_AUTH_USER:-}
+      HTTP_AUTH_PASSWORD: ${HTTP_AUTH_PASSWORD:-}
     volumes:
       - ./site:/var/www/html:ro
     ports:
@@ -151,8 +151,8 @@ services:
     environment:
       MYSQL_DATABASE: ${DB_DATABASE:-promogame}
       MYSQL_USER: ${DB_USERNAME:-promogame}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-promogame}
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in game/.env}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD must be set in game/.env}
     volumes:
       - ./data/mysql:/var/lib/mysql
     ports:
@@ -170,7 +170,7 @@ services:
     container_name: promogame_redis
     restart: unless-stopped
     logging: *default-logging
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-redis}"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD must be set in game/.env}"]
     volumes:
       - ./data/redis:/data
     networks:
@@ -181,7 +181,7 @@ services:
       timeout: 5s
       retries: 12
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-redis}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD must be set in game/.env}
 
   rabbitmq:
     image: rabbitmq:4-management
@@ -190,8 +190,8 @@ services:
     logging: *default-logging
     hostname: promogame-rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-promogame}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rabbit}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set in game/.env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set in game/.env}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
     volumes:
       - ./data/rabbitmq:/var/lib/rabbitmq

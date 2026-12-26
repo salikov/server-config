@@ -10,11 +10,12 @@ ARG USERNAME=promogame
 # OPcache встроен в PHP 8.5; собирать его через docker-php-ext-install нельзя.
 # Системные пакеты + инструменты сборки расширений
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git curl zip unzip \
+        git curl zip unzip default-mysql-client \
         libonig-dev libxml2-dev libzip-dev libicu-dev \
         librabbitmq-dev \
         libfcgi-bin \
         $PHPIZE_DEPS \
+    && command -v mysqldump \
     && docker-php-ext-install -j"$(nproc)" pdo_mysql mbstring exif pcntl bcmath xml zip sockets intl \
     && pecl install redis amqp \
     && docker-php-ext-enable redis amqp \
